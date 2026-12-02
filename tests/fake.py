@@ -67,6 +67,9 @@ class FakeSemgrep:
         self.ignore_writes = False  # answer 200 to PUT and store nothing
         self.drop_if_match = False  # a proxy that strips the header
         self.fail_with = None  # (status, body) for every call
+        # Slugs of policies Semgrep manages itself. They are not in the bundle; a write that uses one is refused
+        # with 409 RESERVED_SLUG (API reference; not observed live, and it is not known whether a dry-run reports it).
+        self.reserved_slugs = set()
 
     # ---- state helpers -------------------------------------------------
     def version(self, label):
@@ -146,6 +149,8 @@ class FakeSemgrep:
                 refs = [e["context"] for e in errors if e["code"] == "UNKNOWN_REFERENCE"]
                 return 400, {"error": errors[0]["message"], "code": errors[0]["code"], "missing_references": refs}
             return 200, dict(empty, state_version=version, validation_errors=errors)
+        if write and label == "policies" and self.reserved_slugs & set(p["slug"] for p in parsed):
+            return 409, {"error": "The slug is reserved for a system-managed policy.", "code": "RESERVED_SLUG"}
         if write:
             if not self.ignore_writes:
                 if label == "policies":

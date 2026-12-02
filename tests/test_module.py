@@ -164,7 +164,46 @@ def test_token_is_sent_as_bearer_marked_no_log_and_never_returned(fake):
         run(state="exported")
     finally:
         basic.AnsibleModule.__init__ = real
-    assert spec["api_token"]["no_log"] is True and spec["api_token"]["required"] is True
+    assert spec["api_token"]["no_log"] is True
+
+
+def test_token_is_required_for_everything_but_validation(fake):
+    for args in ({"state": "exported"}, {"policy": {"code": {"rulesets": []}}}, {"state": "in_sync", "policy": {"code": {"rulesets": []}}}):
+        for token in (None, ""):
+            with patch_module_args(dict({"deployment_id": 1}, **({"api_token": token} if token is not None else {}), **args)):
+                with pytest.raises(Done) as caught:
+                    mod.main()
+            assert caught.value.failed and "api_token is required" in caught.value.result["msg"]
+    assert fake.log == []
+
+
+def test_validated_needs_no_token_and_makes_no_call(fake):
+    good = {"code": {"rulesets": ["p/default"]}, "policies": []}
+    with patch_module_args({"deployment_id": 1, "state": "validated", "policy": good}):
+        with pytest.raises(Done) as caught:
+            mod.main()
+    assert caught.value.failed is False and caught.value.result["changed"] is False
+    assert caught.value.result["sections"] == ["code", "policies"] and "was not contacted" in caught.value.result["msg"]
+    with patch_module_args({"deployment_id": 1, "state": "validated", "policy": {"code": {"rulesets": [], "ruls": []}}}):
+        with pytest.raises(Done) as caught:
+            mod.main()
+    assert caught.value.failed and "unknown key `ruls`" in caught.value.result["input_errors"][0]
+    with patch_module_args({"deployment_id": 1, "state": "validated"}):
+        with pytest.raises(Done) as caught:
+            mod.main()
+    assert caught.value.failed and "policy" in caught.value.result["msg"]
+    assert fake.log == []
+
+
+def test_in_sync_passes_or_fails_and_never_writes(fake):
+    policy = exported()
+    failed, result = run(state="in_sync", policy=policy)
+    assert not failed and result["changed"] is False and result["msg"] == "In sync: the platform matches the policy document."
+    policy["code"]["rules"] = ["r.one"]
+    failed, result = run(state="in_sync", policy=policy, diff=True)   # not check mode: still must not write
+    assert failed and result["msg"].startswith("Drift:") and result["difference"] == ["code detection policy:", "  + rule r.one"]
+    assert result["diff"]["prepared"].endswith("+ rule r.one\n") and "diff_text" not in result
+    assert fake.writes == 0 and fake.detection["code"]["rules"] == []
 
 
 def test_wrong_token_and_unreachable_host(fake):

@@ -1,18 +1,24 @@
 ---
-# Write the platform's current policies to a file in the desired-state format.
+# Write the platform's current policies to files in the desired-state format.
 #
-#   ansible-playbook semgrep.policy_as_code.export \
-#     -e semgrep_deployment_id=<id> -e policy_file=$PWD/policy.yml
+# The three files of a policy repository (detection-code.yaml, detection-secrets.yaml, remediation.yaml):
+#   ansible-playbook semgrep.policy_as_code.export -e semgrep_deployment_id=<id> -e policy_dir=$PWD/policies
+# Or everything in one file:
+#   ansible-playbook semgrep.policy_as_code.export -e semgrep_deployment_id=<id> -e policy_file=$PWD/policy.yml
 #
 # The token comes from the variable `semgrep_api_token` (Ansible Vault) or,
 # when that is not set, from the environment variable SEMGREP_API_TOKEN.
-- name: Export Semgrep policies to a file
+- name: Export Semgrep policies to files
   hosts: localhost
   connection: local
   gather_facts: false
-  vars:
-    policy_file: "{{ playbook_dir }}/policy.yml"
   tasks:
+    - name: Say where to write
+      ansible.builtin.assert:
+        that: (policy_dir is defined) != (policy_file is defined)
+        quiet: true
+        fail_msg: Give exactly one of policy_dir (three files) or policy_file (one file).
+
     - name: Read the current state
       semgrep.policy_as_code.semgrep_policy:
         deployment_id: "{{ semgrep_deployment_id }}"
@@ -20,6 +26,19 @@
         api_url: "{{ semgrep_api_url | default(omit) }}"
         state: exported
       register: semgrep_export
+
+    - name: Write the policy files
+      ansible.builtin.copy:
+        dest: "{{ policy_dir }}/{{ item.key }}"
+        mode: "0644"
+        content: |
+          # Semgrep policy, desired state. Exported from deployment {{ semgrep_deployment_id }}.
+          # This file is managed as a whole: what it does not list is removed on apply.
+          {{ item.value | to_nice_yaml(indent=2, sort_keys=false) }}
+      loop: "{{ semgrep_export.policy | semgrep.policy_as_code.policy_files | dict2items }}"
+      loop_control:
+        label: "{{ item.key }}"
+      when: policy_dir is defined
 
     - name: Write the policy file
       ansible.builtin.copy:
@@ -29,6 +48,7 @@
           # Semgrep policy, desired state. Exported from deployment {{ semgrep_deployment_id }}.
           # Sections present here are managed as a whole: what is not listed is removed on apply.
           {{ semgrep_export.policy | to_nice_yaml(indent=2, sort_keys=false) }}
+      when: policy_file is defined
 
     - name: Say what was left out
       ansible.builtin.debug:

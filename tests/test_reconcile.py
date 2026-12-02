@@ -336,7 +336,7 @@ def test_invalid_document_makes_no_api_call(fake, client):
     ((401, {"error": "Unauthorized"}), "refused the token (HTTP 401)"),
     ((403, {"error": "Forbidden"}), "not allowed to do this (HTTP 403)"),
     ((404, {"error": "Not found"}), "Check the deployment id"),
-    ((400, {"error": "x", "code": "DEPLOYMENT_NOT_MIGRATED"}), "not on unified policies"),
+    ((403, {"error": "x", "code": "DEPLOYMENT_NOT_MIGRATED"}), "not on unified policies"),
     ((503, "<html>gateway</html>"), "HTTP 503"),
     ((-1, {"error": "timed out"}), "Could not reach Semgrep"),
 ])
@@ -388,3 +388,78 @@ def test_if_match_is_the_read_version_even_when_the_dry_run_gives_none(fake, cli
     version = fake.version("code")
     assert core.reconcile(core.Client(bare, 1), doc)["applied"] == ["code"]
     assert puts(fake)[0][2] == {"If-Match": version}
+
+
+# ---- a 409 is a version conflict only when the API says so -------------------------------
+
+def test_reserved_slug_is_not_reported_as_a_version_conflict(fake, client, doc):
+    fake.reserved_slugs = {"semgrep-default"}
+    doc["policies"].append({"name": "Mine", "slug": "semgrep-default", "conditions": [{"type": "severity", "values": ["high"]}],
+                            "actions": ["comment"]})
+    err = stop(client, doc)
+    assert "HTTP 409 RESERVED_SLUG" in err.msg and "Give that policy another `slug`" in err.msg
+    assert "Version conflict" not in err.msg and err.details["code"] == "RESERVED_SLUG"
+    assert len(fake.policies) == 1
+
+
+@pytest.mark.parametrize("body,conflict", [({"error": "x"}, True), ({"error": "x", "code": "STATE_VERSION_MISMATCH"}, True),
+                                           ({"error": "x", "code": "SOMETHING_NEW"}, False)])
+def test_other_409_answers(fake, client, doc, body, conflict):
+    doc["code"]["rules"] = ["r.one"]
+    real = fake.__call__
+    refused = lambda method, path, b, headers: (409, dict(body)) if method == "PUT" else real(method, path, b, headers)
+    err = stop(core.Client(refused, 1), doc)
+    assert ("Version conflict" in err.msg) is conflict
+    if not conflict:
+        assert "HTTP 409 SOMETHING_NEW" in err.msg
+
+
+# ---- drift check ---------------------------------------------------------------------------
+
+def test_drift_check_passes_when_in_sync_and_never_writes(fake, client, doc):
+    result = core.reconcile(client, doc, compare_only=True)
+    assert result["changed"] is False and result["applied"] == [] and puts(fake) == []
+
+
+def test_drift_check_fails_on_a_difference_and_never_writes(fake, client, doc):
+    before = fake.snapshot()
+    fake.detection["code"]["disabled"] = ["r.two"]  # someone switched a rule off in the UI
+    doc["code"]["rules"] = ["r.one"]                # and the document is ahead on another point
+    for check in (True, False):
+        err = stop(client, doc, check_mode=check, compare_only=True)
+        assert err.msg.startswith("Drift: the platform differs from the policy document in 1 place(s) (code detection policy)")
+        assert "Nothing was written" in err.msg
+        assert err.details["difference"] == ["code detection policy:", "  + rule r.one", "  + enabled again: r.two"]
+        assert err.details["counts"] == {"creates": 0, "updates": 1, "deletes": 0}
+    assert puts(fake) == [] and fake.detection["code"]["disabled"] == ["r.two"] and before[0]["code"]["rules"] == []
+
+
+def test_drift_check_reports_a_policy_added_on_the_platform_as_drift_not_as_the_removal_guard(fake, client, doc):
+    fake.policies.append({"slug": "made-by-hand", "name": "Made by hand", "active": True,
+                          "filters": {"mode": "all", "conditions": [{"type": "severity", "values": ["low"], "mode": "any"}]},
+                          "actions": [{"type": "pr_comment", "config": {}}]})
+    err = stop(client, doc, compare_only=True, allow_policy_removal=True)
+    assert err.msg.startswith("Drift:") and "comment/block policies" in err.msg
+    assert any("- made-by-hand" in line for line in err.details["difference"]) and len(fake.policies) == 2
+
+
+def test_drift_check_still_reports_validation_errors_as_such(fake, client, doc):
+    doc["code"]["rules"] = ["no.such"]
+    err = stop(client, doc, compare_only=True)
+    assert "validation errors" in err.msg and not err.msg.startswith("Drift")
+
+
+def test_removal_guard_lists_the_difference(fake, client, doc):
+    doc["policies"] = []
+    assert any(DEFAULT in line for line in stop(client, doc).details["difference"])
+
+
+# ---- validation only -----------------------------------------------------------------------
+
+def test_check_document_makes_no_call(fake, doc):
+    doc["modes"] = {"comment": {"rulesets": ["p/default"]}}
+    del fake.log[:]  # the fixture read the platform to build `doc`
+    assert core.check_document(doc) == {"changed": False, "sections": ["code", "modes", "policies"], "bundles": ["code", "policies"]}
+    with pytest.raises(core.InputError):
+        core.check_document({"code": {"rules": ["r.one"]}})
+    assert fake.log == []

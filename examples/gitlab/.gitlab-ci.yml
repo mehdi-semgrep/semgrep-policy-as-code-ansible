@@ -1,14 +1,19 @@
 # Semgrep policy as code.
-#   Merge request  -> check mode: asks Semgrep what would change and prints it. Nothing is written.
-#   Default branch -> apply: makes the platform match policy.yml.
+#   Merge request  -> validate: shape of the files, no token needed.
+#                     check: asks Semgrep what would change and prints it. Nothing is written.
+#   Default branch -> apply: makes the platform match the files in policies/.
+#   Schedule       -> drift: read-only; fails when the platform no longer matches the files.
+#                     Create it under Build > Pipeline schedules (nightly, on the default branch).
 #
 # SEMGREP_API_TOKEN must be a masked and protected CI/CD variable (Web API scope).
 # A protected variable is only given to pipelines on protected branches, so the branches
 # that merge requests come from must be protected too (for example the pattern `policy/*`).
+# From any other branch only `validate` can pass.
 
 workflow:
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_PIPELINE_SOURCE == "schedule"
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
 
 default:
@@ -22,8 +27,16 @@ variables:
   ANSIBLE_LOCALHOST_WARNING: "false"
   ANSIBLE_INVENTORY_UNPARSED_WARNING: "false"
   ANSIBLE_FORCE_COLOR: "true"
+  ANSIBLE_CALLBACK_RESULT_FORMAT: yaml  # failures list the difference line by line
 
-stages: [check, apply]
+stages: [validate, check, apply]
+
+validate:
+  stage: validate
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+  script:
+    - ansible-playbook playbook.yml -e semgrep_policy_state=validated
 
 check:
   stage: check
@@ -35,7 +48,16 @@ check:
 apply:
   stage: apply
   rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+      when: never
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
   resource_group: semgrep-policy  # one apply at a time
   script:
     - ansible-playbook playbook.yml --diff
+
+drift:
+  stage: check
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+  script:
+    - ansible-playbook playbook.yml --diff -e semgrep_policy_state=in_sync

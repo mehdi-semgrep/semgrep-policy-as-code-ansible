@@ -2,10 +2,12 @@
 
 Manage Semgrep policies from a file: which rules run, which are switched off, exceptions per project or project tag, and what a finding does on a merge request (nothing, a comment, or a comment and a failed check).
 
-One module, `semgrep.policy_as_code.semgrep_policy`, on top of the Semgrep Policies V2 API. It needs only Ansible and the Python standard library, so it runs the same from the command line, AWX or Tower.
+One module, `semgrep.policy_as_code.semgrep_policy`, on top of the Semgrep Policies V2 API, plus a lookup and a filter for the three files of a policy repository. It needs only Ansible and the Python standard library, so it runs the same from the command line, AWX or Tower.
 
 - **Check mode** asks the API for a dry-run and writes nothing. `changed` is true only when the API reports something to create, update or delete.
 - **Diff mode** shows the change rule by rule and policy by policy.
+- **A drift check** (`state: in_sync`) never writes and fails when the platform no longer matches the files.
+- **A shape check** (`state: validated`) needs no token and no network.
 - **Nothing is deleted by omission without being told to** (see [Removing a comment/block policy](#removing-a-commentblock-policy)).
 - **A change made on the platform during a run is a failure, not a silent overwrite.**
 
@@ -19,17 +21,30 @@ One module, `semgrep.policy_as_code.semgrep_policy`, on top of the Semgrep Polic
 ## Start from what you have
 
 ```sh
-ansible-playbook semgrep.policy_as_code.export -e semgrep_deployment_id=<id> -e policy_file=$PWD/policy.yml
+ansible-playbook semgrep.policy_as_code.export -e semgrep_deployment_id=<id> -e policy_dir=$PWD/policies
 ```
 
-This writes the platform's current state in the format below. Applying that file straight away changes nothing.
+This writes the platform's current state as the three files of a policy repository: `detection-code.yaml`, `detection-secrets.yaml` (when Semgrep Secrets is on) and `remediation.yaml`. Applying them straight away changes nothing. Never write `remediation.yaml` from scratch: a write replaces the whole list, including the default policies Semgrep created.
+
+`-e policy_file=$PWD/policy.yml` instead of `policy_dir` gives everything in one file.
 
 ## See a change, then make it
 
 ```sh
-ansible-playbook semgrep.policy_as_code.apply -e semgrep_deployment_id=<id> -e policy_file=$PWD/policy.yml --check --diff
-ansible-playbook semgrep.policy_as_code.apply -e semgrep_deployment_id=<id> -e policy_file=$PWD/policy.yml --diff
+ansible-playbook semgrep.policy_as_code.apply -e semgrep_deployment_id=<id> -e policy_dir=$PWD/policies --check --diff
+ansible-playbook semgrep.policy_as_code.apply -e semgrep_deployment_id=<id> -e policy_dir=$PWD/policies --diff
 ```
+
+The four steps of a policy pipeline map to the module like this:
+
+| Step | How | Token | Writes |
+|---|---|---|---|
+| Validate on a pull request | `state: validated` | no | never |
+| Plan on a pull request | `state: present` with `--check --diff` | yes | never |
+| Apply on merge | `state: present` | yes | yes |
+| Nightly drift check | `state: in_sync` | yes | never, fails on any difference |
+
+With the ready-made playbook: `-e semgrep_policy_state=validated` or `-e semgrep_policy_state=in_sync`.
 
 Or in your own playbook:
 
@@ -38,7 +53,8 @@ Or in your own playbook:
   semgrep.policy_as_code.semgrep_policy:
     deployment_id: "{{ semgrep_deployment_id }}"
     api_token: "{{ semgrep_api_token }}"          # from Ansible Vault
-    policy: "{{ lookup('ansible.builtin.file', 'policy.yml') | from_yaml }}"
+    policy: "{{ lookup('semgrep.policy_as_code.policy_files', 'policies') }}"   # the three files
+    # or one file: "{{ lookup('ansible.builtin.file', 'policy.yml') | from_yaml }}"
 ```
 
 Example output with `--check --diff`:
@@ -52,9 +68,15 @@ comment/block policies:
   + managed-mode-block-rules "Managed mode: block (rules)": block, comment when rule is any of [python.flask...debug-enabled]
 ```
 
-## The policy file
+## The policy files
 
-A top-level section that is present is managed **as a whole**: what it does not list is removed on apply. A section that is absent is left alone and not even read.
+| File | Holds | In the one-file form |
+|---|---|---|
+| `detection-code.yaml` | `rulesets`, `rules`, `disabled`, `exceptions` for Semgrep Code | the `code` section |
+| `detection-secrets.yaml` | the same for Semgrep Secrets | the `secrets` section |
+| `remediation.yaml` | `policies` and, optionally, `modes` | the `policies` and `modes` sections |
+
+A file that is present is managed **as a whole**: what it does not list is removed on apply. A file that is absent leaves that part alone; it is not even read. An empty file is an error. The same goes for the sections of the one-file form, shown here:
 
 ```yaml
 code:                         # Semgrep Code: what runs
@@ -99,10 +121,10 @@ policies:                     # comment/block policies written out in full
 | Section | Meaning |
 |---|---|
 | `code`, `secrets` | Detection policy of the product. `rulesets` is required (write `rulesets: []` to run none on purpose). |
-| `modes` | Monitor, comment, block per ruleset or rule. The module turns it into comment/block policies whose slug starts with `managed-mode-`. A rule's own mode wins over the mode of its ruleset. |
+| `modes` | Optional shorthand: monitor, comment, block per ruleset or rule. The module turns it into comment/block policies whose slug starts with `managed-mode-`. A rule's own mode wins over the mode of its ruleset. |
 | `policies` | Comment/block policies with any condition the API offers (severity, project, project tag, branch, product and so on; `GET .../vocab` lists them). They apply in addition to `modes`. |
 
-`modes` only says what the generated policies do. A finding of a rule in `monitor` can still get a comment from a policy you wrote under `policies` (for example one on severity).
+`modes` is a convenience for teams that think rule by rule. Unified Policies itself works on conditions, and policies on severity, confidence or project tag under `policies` usually need far fewer entries. `modes` only says what the generated policies do. A finding of a rule in `monitor` can still get a comment from a policy you wrote under `policies` (for example one on severity).
 
 Condition values are strings; quote `"true"` and `"false"`.
 
@@ -143,7 +165,13 @@ The policies generated from `modes` are not covered by this guard: they follow `
 
 Each section has a version on the platform. The module reads it, sends it back with the write (`If-Match`), and fails when the platform's version has moved (HTTP 409 `STATE_VERSION_MISMATCH`), for example because someone saved a change in the UI during the run. It does not retry: look at what changed, then run again. HTTP 428 `IF_MATCH_REQUIRED` means the header did not arrive, typically because a proxy removed it.
 
+A different 409, `RESERVED_SLUG`, means a policy in the files uses a slug that belongs to a policy Semgrep manages itself. Those policies are not in the export and are never touched; give your policy another slug.
+
 After each write the module asks for a dry-run of the same file and fails if a difference remains (`verify: false` turns this off).
+
+## Drift check
+
+`state: in_sync` compares the files with the platform exactly like check mode, never writes (with or without `--check`), and fails the task when they differ, listing the difference. Run it on a schedule to catch changes made by hand in the Semgrep UI. A comment/block policy added on the platform shows up as a difference to remove; either add it to `remediation.yaml` or delete it on the platform.
 
 ## A product that is not switched on
 
@@ -154,9 +182,9 @@ A `secrets` section on a deployment without Semgrep Secrets fails with a message
 | Option | Default | |
 |---|---|---|
 | `deployment_id` | required | Numeric deployment id |
-| `api_token` | `SEMGREP_API_TOKEN` | Web API token, `no_log` |
-| `state` | `present` | `present` reconciles, `exported` returns the current state as `policy` |
-| `policy` | | The desired state (a mapping). Required for `present` |
+| `api_token` | `SEMGREP_API_TOKEN` | Web API token, `no_log`. Not needed for `validated` |
+| `state` | `present` | `present` reconciles, `exported` returns the current state as `policy`, `in_sync` is the drift check, `validated` checks the shape only |
+| `policy` | | The desired state (a mapping). Required except for `exported` |
 | `allow_policy_removal` | `false` | Let comment/block policies missing from the file be deleted |
 | `skip_products_not_enabled` | `false` | Skip sections of products that are off, instead of failing |
 | `verify` | `true` | Dry-run again after each write and fail on a remaining difference |
@@ -164,7 +192,7 @@ A `secrets` section on a deployment without Semgrep Secrets fails with a message
 | `timeout` | `60` | Seconds per call |
 | `validate_certs` | `true` | |
 
-Returned: `changed`, `msg`, `changes` (per section, per rule and per policy), `counts`, `applied`, `left_out`, `state_versions`, and `diff` in diff mode. On failure: `input_errors`, `validation_errors` or `would_delete` as applicable.
+Returned: `changed`, `msg`, `changes` (per section, per rule and per policy), `counts`, `applied`, `left_out`, `state_versions`, and `diff` in diff mode. On failure: `input_errors`, `validation_errors`, `would_delete` or `difference` as applicable. Ansible does not print a diff for a failed task, so set `ANSIBLE_CALLBACK_RESULT_FORMAT=yaml` to read `difference` line by line.
 
 ## Known limits
 

@@ -450,6 +450,60 @@ def to_document(detection, remediation):
 
 
 # --------------------------------------------------------------------------
+# One document <-> the three files of a policy repository
+# --------------------------------------------------------------------------
+
+# (file name, section of the document it holds; None: the comment/block file, which holds REMEDIATION_FILE_KEYS)
+FILES = (("detection-code.yaml", "code"), ("detection-secrets.yaml", "secrets"), ("remediation.yaml", None))
+REMEDIATION_FILE_KEYS = ("modes", "policies")
+
+
+def join_documents(files):
+    """``{file name: parsed content}`` -> one document. A file that is absent leaves its part unmanaged."""
+    errors = []
+    doc = {}
+    known = [name for name, _section in FILES]
+    for name in sorted(files):
+        if name not in known:
+            errors.append("%s is not a policy file (expected: %s)" % (name, ", ".join(known)))
+    if not any(name in files for name in known):
+        errors.append("no policy file found (expected one or more of: %s)" % ", ".join(known))
+    for name, section in FILES:
+        if name not in files:
+            continue
+        content = files[name]
+        if content is None:
+            errors.append("%s is empty: delete the file to leave that part alone, or say what you want in it" % name)
+        elif not isinstance(content, dict):
+            errors.append("%s must be a mapping" % name)
+        elif section:
+            doc[section] = content
+        else:
+            for key in content:
+                if key in REMEDIATION_FILE_KEYS:
+                    doc[key] = content[key]
+                else:
+                    errors.append("%s: unknown key `%s` (allowed: %s)" % (name, key, ", ".join(REMEDIATION_FILE_KEYS)))
+    if errors:
+        raise InputError(errors)
+    return doc
+
+
+def split_document(doc):
+    """One document -> ``{file name: content}``, only for the parts the document has."""
+    out = {}
+    for name, section in FILES:
+        if section:
+            if section in doc:
+                out[name] = doc[section]
+        else:
+            content = dict((key, doc[key]) for key in REMEDIATION_FILE_KEYS if key in doc)
+            if content:
+                out[name] = content
+    return out
+
+
+# --------------------------------------------------------------------------
 # Reading the dry-run answer
 # --------------------------------------------------------------------------
 
@@ -632,7 +686,11 @@ def explain(err, label=None):
         return "Semgrep %s is not switched on for this deployment, so its detection policy cannot be managed. " \
                "Remove the `%s` section or switch the product on. (API: %s)" % (
                    str(body.get("product") or label).capitalize(), body.get("product") or label, text)
-    if err.code == "STATE_VERSION_MISMATCH" or err.status == 409:
+    if err.code == "RESERVED_SLUG":
+        return "The API refused the %s (HTTP %s RESERVED_SLUG): a policy in the document uses a slug that belongs to a policy " \
+               "managed by Semgrep itself. Give that policy another `slug`. Nothing was written to it. (API: %s)" % (
+                   name, err.status, text)
+    if err.code == "STATE_VERSION_MISMATCH" or (err.status == 409 and not err.code):
         return "Version conflict on the %s: it changed on the platform after this run read it (HTTP %s %s; read version %s, " \
                "current version %s). Nothing was written to it. Review the change made on the platform, then run again." % (
                    name, err.status, err.code or "conflict", body.get("_sent_version", "?"),
@@ -696,10 +754,12 @@ def _order(bundles):
     return [label for label in PRODUCTS + (REMEDIATION,) if label in bundles]
 
 
-def reconcile(client, doc, check_mode=False, allow_policy_removal=False, skip_products_not_enabled=False, verify=True):
+def reconcile(client, doc, check_mode=False, allow_policy_removal=False, skip_products_not_enabled=False, verify=True,
+              compare_only=False):
     """Make the platform match the document, or say what would change.
 
     Reads every managed bundle, dry-runs the candidate, and only then writes.
+    With ``compare_only`` nothing is ever written and any difference stops the run (drift check).
     Raises InputError, Stop or ApiError; returns the result dictionary.
     """
     errors = validate(doc)
@@ -746,6 +806,14 @@ def reconcile(client, doc, check_mode=False, allow_policy_removal=False, skip_pr
     if invalid:
         raise Stop("The API reports validation errors (%d); nothing was written. %s" % (len(invalid), brief_validation_errors(found)),
                    validation_errors=invalid, diff_text=result["diff_text"])
+    if compare_only:
+        if plans:
+            total = sum(result["counts"].values())
+            raise Stop("Drift: the platform differs from the policy document in %d place(s) (%s). Nothing was written. "
+                       "Either the platform was changed by hand or the document is ahead of it; the difference lists "
+                       "what an apply would do." % (total, ", ".join(_bundle_name(label) for label, _version in plans)),
+                       difference=result["diff_text"].splitlines(), counts=result["counts"], diff_text=result["diff_text"])
+        return result
     doomed = [p for p in (result["changes"].get(REMEDIATION) or {}).get("deleted", [])
               if not str(p["slug"]).startswith(MANAGED_PREFIX)]
     if doomed and not allow_policy_removal:
@@ -755,7 +823,8 @@ def reconcile(client, doc, check_mode=False, allow_policy_removal=False, skip_pr
                        len(doomed), "policy is" if len(doomed) == 1 else "policies are",
                        "it" if len(doomed) == 1 else "them",
                        ", ".join("%s (\"%s\")" % (p["slug"], p["name"]) for p in doomed)),
-                   would_delete=[p["slug"] for p in doomed], diff_text=result["diff_text"])
+                   would_delete=[p["slug"] for p in doomed], difference=result["diff_text"].splitlines(),
+                   diff_text=result["diff_text"])
     result["changed"] = bool(plans)
     if check_mode or not plans:
         return result
@@ -783,6 +852,14 @@ def reconcile(client, doc, check_mode=False, allow_policy_removal=False, skip_pr
                                _bundle_name(label), count_changes(after), _already(result)),
                            bundle=label, applied=result["applied"], diff_text=result["diff_text"])
     return result
+
+
+def check_document(doc):
+    """Validate the document without any API call. Raises InputError; returns what it would manage."""
+    errors = validate(doc)
+    if errors:
+        raise InputError(errors)
+    return {"changed": False, "sections": [key for key in TOP_KEYS if key in doc], "bundles": _order(build(doc))}
 
 
 def _already(result):

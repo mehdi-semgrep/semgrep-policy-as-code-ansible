@@ -1,19 +1,31 @@
 ---
-# Make the platform match a policy file. Add --check --diff to see the change without making it.
+# Make the platform match the policy files. Add --check --diff to see the change without making it.
 #
-#   ansible-playbook semgrep.policy_as_code.apply \
-#     -e semgrep_deployment_id=<id> -e policy_file=$PWD/policy.yml --check --diff
-- name: Apply Semgrep policies from a file
+#   ansible-playbook semgrep.policy_as_code.apply -e semgrep_deployment_id=<id> -e policy_dir=$PWD/policies --check --diff
+#
+# policy_dir holds detection-code.yaml, detection-secrets.yaml and remediation.yaml; use policy_file for one file.
+# -e semgrep_policy_state=in_sync    drift check: never writes, fails when the platform differs
+# -e semgrep_policy_state=validated  shape check only: no token, no network
+- name: Apply Semgrep policies from files
   hosts: localhost
   connection: local
   gather_facts: false
   tasks:
+    - name: Say where to read
+      ansible.builtin.assert:
+        that: (policy_dir is defined) != (policy_file is defined)
+        quiet: true
+        fail_msg: Give exactly one of policy_dir (three files) or policy_file (one file).
+
     - name: Reconcile
       semgrep.policy_as_code.semgrep_policy:
         deployment_id: "{{ semgrep_deployment_id }}"
         api_token: "{{ semgrep_api_token | default(omit) }}"
         api_url: "{{ semgrep_api_url | default(omit) }}"
-        policy: "{{ lookup('ansible.builtin.file', policy_file) | from_yaml }}"
+        state: "{{ semgrep_policy_state | default('present') }}"
+        policy: >-
+          {{ lookup('semgrep.policy_as_code.policy_files', policy_dir) if policy_dir is defined
+             else (lookup('ansible.builtin.file', policy_file) | from_yaml) }}
         allow_policy_removal: "{{ semgrep_allow_policy_removal | default(false) | bool }}"
         skip_products_not_enabled: "{{ semgrep_skip_products_not_enabled | default(false) | bool }}"
       register: semgrep_policy_result

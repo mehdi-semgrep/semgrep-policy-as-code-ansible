@@ -49,7 +49,7 @@ MUTANTS = [
     ("validate: name in two modes accepted", CORE, "                if (kind, name) in seen:\n", "                if False:\n"),
     ("validate: mode for a ruleset that does not run accepted", CORE, 'if kind == "rulesets" and running is not None and name not in running:', 'if False:'),
     ("validate: mode for a disabled rule accepted", CORE, 'if kind == "rules" and name in disabled:', 'if False:'),
-    ("validate: not run before the API is called", CORE, "    errors = validate(doc)\n    if errors:\n        raise InputError(errors)", "    errors = []"),
+    ("validate: not run before the API is called", CORE, "    errors = validate(doc)\n    if errors:\n        raise InputError(errors)\n    bundles = build(doc)", "    bundles = build(doc)"),
     # --- guards ---------------------------------------------------------------------
     ("guard: omission guard removed", CORE, "if doomed and not allow_policy_removal:", "if False:"),
     ("guard: fires even when removal is allowed", CORE, "if doomed and not allow_policy_removal:", "if doomed:"),
@@ -64,6 +64,18 @@ MUTANTS = [
     ("guard: post-write check skipped", CORE, "        if verify:\n", "        if False:\n"),
     ("guard: product not enabled skipped silently", CORE, "                if skip_products_not_enabled:\n", "                if True:\n"),
     ("guard: HTTP errors treated as success", CORE, "        if not 200 <= status < 300:\n", "        if False:\n"),
+    ("guard: reserved slug reported as a generic error", CORE, 'if err.code == "RESERVED_SLUG":', "if False:"),
+    ("guard: every 409 is a version conflict", CORE, "(err.status == 409 and not err.code)", "err.status == 409"),
+    ("drift: compare-only mode writes", CORE, "    if compare_only:\n        if plans:", "    if False:\n        if plans:"),
+    ("drift: a difference does not fail", CORE, "        if plans:\n            total = ", "        if False:\n            total = "),
+    ("drift: difference lines not returned", CORE, 'difference=result["diff_text"].splitlines(), counts=', "counts="),
+    ("validate: check_document skips validation", CORE, '    errors = validate(doc)\n    if errors:\n        raise InputError(errors)\n    return {"changed"',
+     '    return {"changed"'),
+    ("files: empty file accepted", CORE, "        if content is None:\n", "        if False:\n"),
+    ("files: unknown key in remediation.yaml accepted", CORE, "                if key in REMEDIATION_FILE_KEYS:\n", "                if True:\n"),
+    ("files: no file at all accepted", CORE, "    if not any(name in files for name in known):\n", "    if False:\n"),
+    ("files: stray file accepted", CORE, "        if name not in known:\n", "        if False:\n"),
+    ("files: split drops an empty policies list", CORE, "            if content:\n                out[name] = content", "            if content.get(\"policies\"):\n                out[name] = content"),
     # --- modes mapping --------------------------------------------------------------
     ("modes: block policy lacks the block action", CORE, '        if mode == "block":\n            actions.insert', '        if False:\n            actions.insert'),
     ("modes: rule override not carved out", CORE, "            if carve:\n", "            if False:\n"),
@@ -78,6 +90,9 @@ MUTANTS = [
     ("module: removal always allowed", MODULE, 'allow_policy_removal=module.params["allow_policy_removal"],', "allow_policy_removal=True,"),
     ("module: diff shown without diff mode", MODULE, '    if module._diff:\n        result["diff"]', '    if True:\n        result["diff"]'),
     ("module: error body ignored", MODULE, 'raw = info.get("body")', "raw = None"),
+    ("module: drift state applies", MODULE, 'compare_only=state == "in_sync",', "compare_only=False,"),
+    ("module: validation needs a token", MODULE, '    if state == "validated":', "    if False:"),
+    ("module: missing token not refused", MODULE, '    if not module.params["api_token"]:', "    if False:"),
 ]
 
 

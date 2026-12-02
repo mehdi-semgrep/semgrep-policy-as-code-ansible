@@ -28,18 +28,22 @@ options:
     description:
       - Semgrep API token with the Web API scope. Keep it in Ansible Vault or in a protected CI variable.
       - Falls back to the C(SEMGREP_API_TOKEN) environment variable.
+      - Required for every state except C(validated).
     type: str
-    required: true
   state:
     description:
       - C(present) makes the platform match O(policy).
       - C(exported) reads the platform and returns it as RV(policy); nothing is changed.
+      - C(in_sync) is the drift check. It compares like check mode, never writes whatever the mode, and fails the task
+        when the platform differs from O(policy), listing the difference. Meant for a scheduled job.
+      - C(validated) checks the shape of O(policy) only. It needs no token and makes no API call, so it can run where the
+        token is not available. Names of rules, rulesets, projects and tags are not checked.
     type: str
-    choices: [present, exported]
+    choices: [present, exported, in_sync, validated]
     default: present
   policy:
     description:
-      - The desired state. Required when O(state=present).
+      - The desired state. Required for every state except C(exported).
       - Top-level keys are C(code) and C(secrets) (detection, each with C(rulesets), C(rules), C(disabled), C(exceptions)),
         C(modes) (C(monitor), C(comment), C(block), each with C(rulesets) and C(rules)) and C(policies) (comment/block policies).
       - A top-level key that is absent is not managed. A key that is present is managed as a whole.
@@ -96,6 +100,19 @@ EXAMPLES = r"""
     api_token: "{{ semgrep_api_token }}"
     policy: "{{ lookup('ansible.builtin.file', 'policy.yml') | from_yaml }}"
 
+- name: Nightly drift check (fails when the platform differs, never writes)
+  semgrep.policy_as_code.semgrep_policy:
+    deployment_id: "{{ semgrep_deployment_id }}"
+    api_token: "{{ semgrep_api_token }}"
+    state: in_sync
+    policy: "{{ semgrep_policy }}"
+
+- name: Check the shape of the document only (no token, no network)
+  semgrep.policy_as_code.semgrep_policy:
+    deployment_id: "{{ semgrep_deployment_id }}"
+    state: validated
+    policy: "{{ semgrep_policy }}"
+
 - name: Export the current state
   semgrep.policy_as_code.semgrep_policy:
     deployment_id: "{{ semgrep_deployment_id }}"
@@ -138,6 +155,11 @@ policy:
   description: The platform's state as a desired-state document.
   returned: when state is exported
   type: dict
+difference:
+  description: The lines of the difference, when the drift check or the removal guard fails the task.
+  returned: on failure, for a drift or for a comment/block policy that would be deleted
+  type: list
+  elements: str
 validation_errors:
   description: Errors reported by the API for the document.
   returned: on failure, when the API reported any
@@ -152,7 +174,7 @@ from ansible.module_utils.urls import fetch_url
 
 from ansible_collections.semgrep.policy_as_code.plugins.module_utils import policy_core as core
 
-USER_AGENT = "semgrep-policy-as-code-ansible/0.1.0"
+USER_AGENT = "semgrep-policy-as-code-ansible/0.2.0"
 
 
 def make_transport(module):
@@ -191,8 +213,8 @@ def main():
     module = AnsibleModule(
         argument_spec=dict(
             deployment_id=dict(type="int", required=True),
-            api_token=dict(type="str", required=True, no_log=True, fallback=(env_fallback, ["SEMGREP_API_TOKEN"])),
-            state=dict(type="str", choices=["present", "exported"], default="present"),
+            api_token=dict(type="str", no_log=True, fallback=(env_fallback, ["SEMGREP_API_TOKEN"])),
+            state=dict(type="str", choices=["present", "exported", "in_sync", "validated"], default="present"),
             policy=dict(type="dict"),
             allow_policy_removal=dict(type="bool", default=False),
             skip_products_not_enabled=dict(type="bool", default=False),
@@ -201,12 +223,23 @@ def main():
             timeout=dict(type="int", default=60),
             validate_certs=dict(type="bool", default=True),
         ),
-        required_if=[("state", "present", ["policy"])],
+        required_if=[("state", "present", ["policy"]), ("state", "in_sync", ["policy"]), ("state", "validated", ["policy"])],
         supports_check_mode=True,
     )
+    state = module.params["state"]
+    if state == "validated":  # no token, no network
+        try:
+            result = core.check_document(module.params["policy"])
+        except core.InputError as err:
+            module.fail_json(msg="The policy document is not valid. " + " | ".join(err.errors), input_errors=err.errors)
+        module.exit_json(msg="The policy document is well-formed (%s). Semgrep was not contacted, so names of rules, "
+                             "rulesets, projects and tags are not checked." % ", ".join(result["sections"]), **result)
+    if not module.params["api_token"]:
+        module.fail_json(msg="api_token is required for state=%s: set the option or the SEMGREP_API_TOKEN environment "
+                             "variable. Only state=validated works without a token." % state)
     client = core.Client(make_transport(module), module.params["deployment_id"])
     try:
-        if module.params["state"] == "exported":
+        if state == "exported":
             result = core.export(client)
             for warning in result.pop("warnings"):
                 module.warn(warning)
@@ -215,7 +248,7 @@ def main():
             client, module.params["policy"], check_mode=module.check_mode,
             allow_policy_removal=module.params["allow_policy_removal"],
             skip_products_not_enabled=module.params["skip_products_not_enabled"],
-            verify=module.params["verify"],
+            verify=module.params["verify"], compare_only=state == "in_sync",
         )
     except core.InputError as err:
         module.fail_json(msg="The policy document is not valid; nothing was sent to Semgrep. " + " | ".join(err.errors),
@@ -235,7 +268,9 @@ def main():
     if module._diff:
         result["diff"] = {"prepared": text}
     total = sum(result["counts"].values())
-    if not result["changed"]:
+    if state == "in_sync":
+        result["msg"] = "In sync: the platform matches the policy document."
+    elif not result["changed"]:
         result["msg"] = "The platform matches the policy document."
     elif module.check_mode:
         result["msg"] = "%d change(s) would be made (%s)." % (total, _counts(result["counts"]))
