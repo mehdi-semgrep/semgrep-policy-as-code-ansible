@@ -1,6 +1,6 @@
 """An in-memory Semgrep Policies V2 API that behaves the way the real one was seen to behave.
 
-Reproduced from dry-runs against a live deployment (see PLAN.md):
+Reproduced from dry-runs and rejected writes against live deployments:
 - validation errors come inside an HTTP 200, with an empty diff, all at once;
 - a PUT replaces the whole bundle, so anything left out is deleted;
 - unknown keys, at the top level and inside entries, are ignored without a word;

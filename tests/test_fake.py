@@ -1,4 +1,4 @@
-"""The in-memory Semgrep must keep the behaviours seen on the real API (PLAN.md, policy dry-run spike)."""
+"""The in-memory Semgrep must keep the behaviours seen on the real API."""
 from fake import FakeSemgrep
 
 B = "/api/policies/v2/deployments/1/"

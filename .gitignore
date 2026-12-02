@@ -4,3 +4,7 @@ __pycache__/
 *.tar.gz
 # Exports and backups hold a real deployment's policies.
 /work/
+/policies/
+# ansible-test results
+**/tests/output/
+.ansible/

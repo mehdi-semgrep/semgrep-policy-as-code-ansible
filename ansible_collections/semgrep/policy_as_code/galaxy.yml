@@ -3,7 +3,7 @@ name: policy_as_code
 version: 0.2.0
 readme: README.md
 authors:
-  - Semgrep solutions engineering
+  - Semgrep (@semgrep)
 description: Manage Semgrep detection and comment/block policies from files, with check mode and diff
 license:
   - MIT
@@ -12,5 +12,9 @@ tags:
   - semgrep
   - policy
 dependencies: {}
+repository: https://github.com/mehdi-semgrep/semgrep-policy-as-code-ansible
+documentation: https://github.com/mehdi-semgrep/semgrep-policy-as-code-ansible/blob/main/ansible_collections/semgrep/policy_as_code/README.md
+issues: https://github.com/mehdi-semgrep/semgrep-policy-as-code-ansible/issues
 build_ignore:
   - "*.tar.gz"
+  - tests/output
