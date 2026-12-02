@@ -27,6 +27,13 @@
         state: exported
       register: semgrep_export
 
+    - name: Make sure the directory exists
+      ansible.builtin.file:
+        path: "{{ policy_dir }}"
+        state: directory
+        mode: "0755"
+      when: policy_dir is defined
+
     - name: Write the policy files
       ansible.builtin.copy:
         dest: "{{ policy_dir }}/{{ item.key }}"
