@@ -1,0 +1,41 @@
+# Semgrep policy as code.
+#   Merge request  -> check mode: asks Semgrep what would change and prints it. Nothing is written.
+#   Default branch -> apply: makes the platform match policy.yml.
+#
+# SEMGREP_API_TOKEN must be a masked and protected CI/CD variable (Web API scope).
+# A protected variable is only given to pipelines on protected branches, so the branches
+# that merge requests come from must be protected too (for example the pattern `policy/*`).
+
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+
+default:
+  # python:3.13-slim, pinned by digest
+  image: python@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
+  before_script:
+    - pip install --quiet --no-cache-dir --disable-pip-version-check --require-hashes -r requirements.txt
+
+variables:
+  ANSIBLE_COLLECTIONS_PATH: $CI_PROJECT_DIR/collections
+  ANSIBLE_LOCALHOST_WARNING: "false"
+  ANSIBLE_INVENTORY_UNPARSED_WARNING: "false"
+  ANSIBLE_FORCE_COLOR: "true"
+
+stages: [check, apply]
+
+check:
+  stage: check
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+  script:
+    - ansible-playbook playbook.yml --check --diff
+
+apply:
+  stage: apply
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+  resource_group: semgrep-policy  # one apply at a time
+  script:
+    - ansible-playbook playbook.yml --diff

@@ -1,0 +1,42 @@
+# Semgrep policy, desired state. A section that is present is managed as a whole:
+# what is not listed in it is removed on apply. A section that is absent is left alone.
+
+code:                         # Semgrep Code: what runs
+  rulesets:
+    - p/default
+    - p/owasp-top-ten
+  rules:                      # single rules that run on top of the rulesets
+    - python.lang.security.audit.eval-detected.eval-detected
+  disabled:                   # rules from the rulesets that are switched off everywhere
+    - python.lang.security.audit.exec-detected.exec-detected
+  exceptions:                 # per project or per project tag
+    - tag: legacy
+      action: exclude         # exclude: do not run there. include: run there even if disabled.
+      rulesets: [p/owasp-top-ten]
+    - project: group/payments
+      action: include
+      rules:
+        - python.lang.security.audit.exec-detected.exec-detected
+
+# secrets:                    # Semgrep Secrets, same shape as `code`. Leave out when the product is off.
+#   rulesets: []
+
+modes:                        # what a finding does on a merge request
+  comment:                    # leaves a comment
+    rulesets: [p/owasp-top-ten]
+  block:                      # leaves a comment and fails the check
+    rules:
+      - python.lang.security.audit.eval-detected.eval-detected
+  monitor:                    # nothing on the merge request; the default for everything that runs.
+    rules: []                 # list a rule here to keep it quiet although its ruleset comments or blocks
+
+policies:                     # comment/block policies written out in full, for conditions `modes` cannot express
+  - name: Block critical findings on the main branch
+    slug: block-critical-on-main      # identity of the policy; keep it when renaming
+    active: true
+    conditions:                       # all must hold (`match: any` for either)
+      - type: severity
+        values: [critical]
+      - type: primary_ref
+        values: ["true"]
+    actions: [block, comment]

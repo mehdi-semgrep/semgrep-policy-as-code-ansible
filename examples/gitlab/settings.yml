@@ -1,0 +1,5 @@
+---
+# Numeric id of the Semgrep deployment (Settings > Deployment in Semgrep). Not a secret.
+semgrep_deployment_id: 0
+# Set to true in the same merge request that removes a comment/block policy from policy.yml.
+allow_policy_removal: false

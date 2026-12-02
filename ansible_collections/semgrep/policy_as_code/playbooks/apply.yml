@@ -1,0 +1,23 @@
+---
+# Make the platform match a policy file. Add --check --diff to see the change without making it.
+#
+#   ansible-playbook semgrep.policy_as_code.apply \
+#     -e semgrep_deployment_id=<id> -e policy_file=$PWD/policy.yml --check --diff
+- name: Apply Semgrep policies from a file
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Reconcile
+      semgrep.policy_as_code.semgrep_policy:
+        deployment_id: "{{ semgrep_deployment_id }}"
+        api_token: "{{ semgrep_api_token | default(omit) }}"
+        api_url: "{{ semgrep_api_url | default(omit) }}"
+        policy: "{{ lookup('ansible.builtin.file', policy_file) | from_yaml }}"
+        allow_policy_removal: "{{ semgrep_allow_policy_removal | default(false) | bool }}"
+        skip_products_not_enabled: "{{ semgrep_skip_products_not_enabled | default(false) | bool }}"
+      register: semgrep_policy_result
+
+    - name: Summary
+      ansible.builtin.debug:
+        msg: "{{ semgrep_policy_result.msg }}"

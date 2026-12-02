@@ -1,0 +1,31 @@
+---
+- name: Semgrep policy
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars_files:
+    - settings.yml
+  vars:
+    # In a pipeline the token is a CI/CD variable. Under AWX or Tower, define
+    # `semgrep_api_token` from Ansible Vault or a credential instead.
+    semgrep_api_token: "{{ lookup('ansible.builtin.env', 'SEMGREP_API_TOKEN') }}"
+  tasks:
+    - name: The token must be available
+      ansible.builtin.assert:
+        that: semgrep_api_token | length > 0
+        quiet: true
+        fail_msg: >-
+          SEMGREP_API_TOKEN is not available to this run. A protected CI/CD variable is only
+          given to pipelines on protected branches.
+
+    - name: Semgrep policies match policy.yml
+      semgrep.policy_as_code.semgrep_policy:
+        deployment_id: "{{ semgrep_deployment_id }}"
+        api_token: "{{ semgrep_api_token }}"
+        policy: "{{ lookup('ansible.builtin.file', 'policy.yml') | from_yaml }}"
+        allow_policy_removal: "{{ allow_policy_removal | default(false) }}"
+      register: result
+
+    - name: Summary
+      ansible.builtin.debug:
+        msg: "{{ result.msg }}"

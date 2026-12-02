@@ -1,0 +1,6 @@
+.venv/
+__pycache__/
+.pytest_cache/
+*.tar.gz
+# Exports and backups hold a real deployment's policies.
+/work/

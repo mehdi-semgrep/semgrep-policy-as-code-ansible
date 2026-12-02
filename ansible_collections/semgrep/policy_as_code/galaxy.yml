@@ -1,0 +1,16 @@
+namespace: semgrep
+name: policy_as_code
+version: 0.1.0
+readme: README.md
+authors:
+  - Semgrep solutions engineering
+description: Manage Semgrep detection and comment/block policies from files, with check mode and diff
+license:
+  - MIT
+tags:
+  - security
+  - semgrep
+  - policy
+dependencies: {}
+build_ignore:
+  - "*.tar.gz"

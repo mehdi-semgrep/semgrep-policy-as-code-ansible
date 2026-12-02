@@ -1,0 +1,36 @@
+---
+# Write the platform's current policies to a file in the desired-state format.
+#
+#   ansible-playbook semgrep.policy_as_code.export \
+#     -e semgrep_deployment_id=<id> -e policy_file=$PWD/policy.yml
+#
+# The token comes from the variable `semgrep_api_token` (Ansible Vault) or,
+# when that is not set, from the environment variable SEMGREP_API_TOKEN.
+- name: Export Semgrep policies to a file
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    policy_file: "{{ playbook_dir }}/policy.yml"
+  tasks:
+    - name: Read the current state
+      semgrep.policy_as_code.semgrep_policy:
+        deployment_id: "{{ semgrep_deployment_id }}"
+        api_token: "{{ semgrep_api_token | default(omit) }}"
+        api_url: "{{ semgrep_api_url | default(omit) }}"
+        state: exported
+      register: semgrep_export
+
+    - name: Write the policy file
+      ansible.builtin.copy:
+        dest: "{{ policy_file }}"
+        mode: "0644"
+        content: |
+          # Semgrep policy, desired state. Exported from deployment {{ semgrep_deployment_id }}.
+          # Sections present here are managed as a whole: what is not listed is removed on apply.
+          {{ semgrep_export.policy | to_nice_yaml(indent=2, sort_keys=false) }}
+
+    - name: Say what was left out
+      ansible.builtin.debug:
+        msg: "Not exported: {{ item.bundle }} ({{ item.reason }})"
+      loop: "{{ semgrep_export.left_out }}"
