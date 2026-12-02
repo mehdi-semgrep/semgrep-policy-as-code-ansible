@@ -90,7 +90,7 @@ notes:
   - Custom rules cannot be deleted through a public API. Renaming a rule drops its exceptions unless the document is
     rewritten with the new name. The baseline rules of Semgrep Secrets cannot be listed.
 author:
-  - Semgrep solutions engineering
+  - Semgrep (@semgrep)
 """
 
 EXAMPLES = r"""

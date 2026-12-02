@@ -1,0 +1,2 @@
+plugins/modules/semgrep_policy.py validate-modules:missing-gplv3-license  # the collection is MIT licensed
+plugins/lookup/policy_files.py validate-modules:missing-gplv3-license  # the collection is MIT licensed

@@ -79,7 +79,7 @@ MUTANTS = [
     # --- modes mapping --------------------------------------------------------------
     ("modes: block policy lacks the block action", CORE, '        if mode == "block":\n            actions.insert', '        if False:\n            actions.insert'),
     ("modes: rule override not carved out", CORE, "            if carve:\n", "            if False:\n"),
-    ("modes: comment ruleset also carves comment rules", CORE, "lower = [m for m in MODES[:MODES.index(mode)]]", "lower = [m for m in MODES[:2]]"),
+    ("modes: comment ruleset also carves comment rules", CORE, "lower = list(MODES[:MODES.index(mode)])", "lower = list(MODES[:2])"),
     ("build: exception action dropped", CORE, 'exception_type=exc["action"]', 'exception_type="exclude"'),
     ("build: ruleset exception sent as rule", CORE, '(("rules", "rule"), ("rulesets", "pack"))', '(("rules", "rule"), ("rulesets", "rule"))'),
     ("build: condition mode dropped", CORE, '"mode": c.get("mode", "any")}\n                       for c in policy["conditions"]]', '"mode": "any"}\n                       for c in policy["conditions"]]'),

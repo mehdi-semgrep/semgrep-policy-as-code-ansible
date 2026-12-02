@@ -20,7 +20,7 @@ options:
     description: Directory that holds the files. A relative path is taken from the playbook's directory.
     required: true
 author:
-  - Semgrep solutions engineering
+  - Semgrep (@semgrep)
 """
 
 EXAMPLES = r"""

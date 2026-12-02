@@ -302,7 +302,7 @@ def managed_policies(doc):
             continue
         conditions = [{"type": kind[:-1], "values": names, "mode": "any"}]
         if kind == "rulesets":
-            lower = [m for m in MODES[:MODES.index(mode)]]
+            lower = list(MODES[:MODES.index(mode)])
             carve = sorted(set(rule for m in lower for rule in _mode_names(doc, m, "rules")))
             if carve:
                 conditions.append({"type": "rule", "values": carve, "mode": "none"})
@@ -573,8 +573,8 @@ def _policy_field_changes(before, after):
             added = sorted(_sets(ac[key], "values") - _sets(bc[key], "values"))
             removed = sorted(_sets(bc[key], "values") - _sets(ac[key], "values"))
             if added or removed:
-                lines.append("condition %s %s: %s" % (key[0], "is none of" if key[1] == "none" else "is any of",
-                                                     ", ".join(["+" + v for v in added] + ["-" + v for v in removed])))
+                verb = "is none of" if key[1] == "none" else "is any of"
+                lines.append("condition %s %s: %s" % (key[0], verb, ", ".join(["+" + v for v in added] + ["-" + v for v in removed])))
     ba = dict((a.get("type"), a.get("config") or {}) for a in before.get("actions") or [])
     aa = dict((a.get("type"), a.get("config") or {}) for a in after.get("actions") or [])
     for kind in sorted(set(ba) | set(aa)):
@@ -703,7 +703,8 @@ def explain(err, label=None):
     if err.status == 401:
         return "Semgrep refused the token (HTTP 401). It must be an API token of this deployment with the Web API scope. (API: %s)" % text
     if err.status == 403:
-        return "The token is not allowed to do this (HTTP 403). (API: %s)" % text
+        return "Semgrep refused the request (HTTP 403). The token is wrong, lacks the Web API scope, or belongs to another " \
+               "deployment. (API: %s)" % (text or "no detail given")
     if err.status == 404:
         return "Not found (HTTP 404) for %s. Check the deployment id and that the Policies V2 API is available. (API: %s)" % (err.what, text)
     if body.get("violations"):

@@ -334,7 +334,8 @@ def test_invalid_document_makes_no_api_call(fake, client):
 
 @pytest.mark.parametrize("answer,text", [
     ((401, {"error": "Unauthorized"}), "refused the token (HTTP 401)"),
-    ((403, {"error": "Forbidden"}), "not allowed to do this (HTTP 403)"),
+    ((403, {"error": "Forbidden"}), "refused the request (HTTP 403). The token is wrong"),
+    ((403, ""), "(API: no detail given)"),
     ((404, {"error": "Not found"}), "Check the deployment id"),
     ((403, {"error": "x", "code": "DEPLOYMENT_NOT_MIGRATED"}), "not on unified policies"),
     ((503, "<html>gateway</html>"), "HTTP 503"),

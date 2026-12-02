@@ -19,7 +19,7 @@ options:
     type: dict
     required: true
 author:
-  - Semgrep solutions engineering
+  - Semgrep (@semgrep)
 """
 
 EXAMPLES = r"""
